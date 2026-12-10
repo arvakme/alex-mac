@@ -6,7 +6,7 @@ import SwiftUI
 /// Native preference window: toolbar tabs, grouped forms, every change saved the moment it is made.
 @MainActor enum SettingsWindow {
     static let width: CGFloat = 520
-    static let serviceTab = 2
+    static let serviceTab = 3
 
     static func make(model: AppModel) -> NSWindow {
         let tabs = NSTabViewController()
@@ -14,6 +14,7 @@ import SwiftUI
         let pages: [(String, String, AnyView)] = [
             ("通用", "gearshape", AnyView(GeneralSettings(model: model))),
             ("快捷键", "keyboard", AnyView(ShortcutSettings(model: model))),
+            ("查词", "character.magnify", AnyView(HoverSettings(model: model))),
             ("服务", "network", AnyView(ServiceSettings(model: model))),
         ]
         for (title, symbol, page) in pages {

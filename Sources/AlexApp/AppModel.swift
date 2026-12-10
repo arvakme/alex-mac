@@ -78,6 +78,8 @@ import Observation
         do { try credentials.save(key); refreshKeyStatus(); settingsError = nil; return true }
         catch { settingsError = error.localizedDescription; return false }
     }
+    /// The saved API key, read for one request and never kept.
+    func apiKey() throws -> String { try credentials.read() ?? "" }
     func refreshKeyStatus() {
         do { keySaved = try credentials.read() != nil }
         catch { keySaved = false; settingsError = error.localizedDescription }

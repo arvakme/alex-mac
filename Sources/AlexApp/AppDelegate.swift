@@ -7,6 +7,7 @@ import AlexCore
     private var status: NSStatusItem!
     private var bubble: SelectionBubble!
     private var onboarding: Onboarding!
+    private var hover: HoverLookup!
     private let stallMonitor = StallMonitor()
     private let acquisition = SelectionAcquisition()
 
@@ -23,6 +24,9 @@ import AlexCore
         bubble = SelectionBubble(model: model)
         bubble.onSelect = { [weak self] selection in self?.panels.showSelection(selection) }
         bubble.start()
+        hover = HoverLookup(model: model)
+        hover.onExpand = { [weak self] selection in self?.panels.showSelection(selection) }
+        hover.start()
         model.updater.startAutomaticChecks(enabled: model.configuration.checkForUpdates)
         Onboarding.offerMoveToApplications()
         onboarding = Onboarding(model: model, openService: { [weak self] in self?.panels.showSettings(tab: SettingsWindow.serviceTab) },
@@ -94,6 +98,8 @@ import AlexCore
         target.submenu = languages; menu.addItem(target)
         let icon = menu.addItem(withTitle: "选中后显示小图标", action: #selector(toggleIcon), keyEquivalent: "")
         icon.state = model.configuration.showSelectionIcon ? .on : .off
+        let hover = menu.addItem(withTitle: "悬停查词", action: #selector(toggleHover), keyEquivalent: "")
+        hover.state = model.configuration.hoverLookup ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "设置…", action: #selector(settings), keyEquivalent: ",")
         if let release = model.updater.available {
@@ -122,6 +128,9 @@ import AlexCore
     @objc private func toggleIcon() {
         var config = model.configuration; config.showSelectionIcon.toggle(); model.saveConfiguration(config)
     }
+    @objc private func toggleHover() {
+        var config = model.configuration; config.hoverLookup.toggle(); model.saveConfiguration(config)
+    }
     @objc private func settings() { panels.showSettings() }
     @objc private func checkForUpdates() { panels.showSettings(); Task { await model.updater.check() } }
     @objc private func exportDiagnostics() { model.exportDiagnostics() }
@@ -130,7 +139,7 @@ import AlexCore
         panels.showInput(); return true
     }
     func applicationWillTerminate(_ notification: Notification) {
-        acquisition.cancel(); bubble.stop(); panels.stop(); model.shutdown()
+        acquisition.cancel(); bubble.stop(); hover.stop(); panels.stop(); model.shutdown()
         stallMonitor.stop()
         DiagnosticLog.shared.record(.processExit); DiagnosticLog.shared.flush()
     }
