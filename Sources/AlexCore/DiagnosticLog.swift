@@ -6,6 +6,7 @@ public enum DiagnosticEvent: String, Sendable {
     case requestStart, requestFirstText, requestComplete, requestCancelled, requestTimeout, requestFailed, credentialFailed
     case mainThreadStall, mainThreadRecovered, stackCaptured, stackFailed, exportComplete, exportFailed
     case updateAvailable, updateCheckFailed, updateInstall, updateFailed
+    case hoverRead, hoverStart, hoverComplete, hoverDeclined, hoverFailed
 }
 
 /// Numeric fields only: text, keys, request bodies and service addresses cannot enter the event log.

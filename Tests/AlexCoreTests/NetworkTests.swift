@@ -92,3 +92,31 @@ private actor Output {
     #expect(try config.completionsURL().absoluteString == "https://example.com/v1/chat/completions")
     #expect(Configuration().wireModel.isEmpty)
 }
+
+@Test func hoverLookupOverHTTPKeepsContextHonestAndSendsScreenshotsToTheHoverModel() async throws {
+    let fixture = try Fixture()
+    defer { fixture.stop() }
+    var config = fixture.config()
+    config.hoverModel = "vision-model"
+    let client = TranslationClient()
+    let read = try #require(try await client.lookup(word: "bank", context: "We sat on the river bank.", screenshot: nil,
+                                                    target: .chinese, configuration: config, key: "alex-local-fixture"))
+    #expect(read.senses.count == 2)
+    #expect(read.inContext?.meaning == "河岸")
+    #expect(read.lemma == "test-model")
+    let alone = try await client.lookup(word: "bank", context: nil, screenshot: nil,
+                                        target: .chinese, configuration: config, key: "alex-local-fixture")
+    #expect(alone?.inContext == nil)
+    let screen = try await client.lookup(word: "bank", context: "river bank", screenshot: Data([0xFF, 0xD8, 0xFF]),
+                                         target: .chinese, configuration: config, key: "alex-local-fixture")
+    #expect(screen?.word == "bank")
+    #expect(screen?.lemma == "vision-model")
+    let declined = try await client.lookup(word: "File", context: nil, screenshot: Data([0xFF, 0xD8, 0xFF]),
+                                           target: .chinese, configuration: fixture.config("/decline"), key: "alex-local-fixture")
+    #expect(declined == nil)
+    do {
+        _ = try await client.lookup(word: "bank", context: nil, screenshot: nil, target: .chinese,
+                                    configuration: fixture.config("/unauthorized"), key: "wrong")
+        Issue.record("Expected 401")
+    } catch let error as TranslationError { #expect(error == .http(401)) }
+}

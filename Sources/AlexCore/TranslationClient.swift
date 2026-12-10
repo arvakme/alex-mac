@@ -17,21 +17,12 @@ public struct TranslationClient: Sendable {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranslationError.emptyInput }
         guard !key.isEmpty else { throw TranslationError.missingKey }
         guard !configuration.wireModel.isEmpty else { throw TranslationError.missingModel }
-        var request = URLRequest(url: try configuration.completionsURL())
-        request.httpMethod = "POST"
-        request.timeoutInterval = 45
-        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let system = PromptTemplate.system(configuration.prompt, source: source, target: target, hasContext: context != nil)
         let body: [String: Any] = ["model": configuration.wireModel, "stream": true,
             "messages": [["role": "system", "content": system],
                          ["role": "user", "content": PromptTemplate.user(text: text, context: context)]]]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let options = URLSessionConfiguration.ephemeral
-        options.httpShouldSetCookies = false
-        options.urlCredentialStorage = nil
-        let session = URLSession(configuration: options, delegate: NoRedirect(), delegateQueue: nil)
+        let request = try Self.request(body, configuration: configuration, key: key, stream: true, timeout: 45)
+        let session = Self.session()
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw TranslationError.invalidStream }
@@ -51,5 +42,54 @@ public struct TranslationClient: Sendable {
         try Task.checkCancellation()
         guard finished else { throw TranslationError.incompleteStream }
         guard received else { throw TranslationError.emptyResponse }
+    }
+
+    /// Looks up one hovered word. A screenshot (JPEG) goes to the hover model, which may decline with nil.
+    public func lookup(word: String, context: String?, screenshot: Data?, target: Language,
+                       configuration: Configuration, key: String) async throws -> WordEntry? {
+        guard !key.isEmpty else { throw TranslationError.missingKey }
+        let hoverModel = configuration.hoverModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = screenshot != nil && !hoverModel.isEmpty ? hoverModel : configuration.wireModel
+        guard !model.isEmpty else { throw TranslationError.missingModel }
+        let text = LookupPrompt.user(word: word, context: context, screenshot: screenshot != nil)
+        let content: Any = screenshot.map { image in
+            [["type": "text", "text": text],
+             ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + image.base64EncodedString()]]]
+        } ?? text
+        let body: [String: Any] = ["model": model, "stream": false, "messages": [
+            ["role": "system", "content": LookupPrompt.system(target: target, screenshot: screenshot != nil)],
+            ["role": "user", "content": content]]]
+        let request = try Self.request(body, configuration: configuration, key: key, stream: false, timeout: 30)
+        let session = Self.session()
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw TranslationError.invalidStream }
+        guard (200..<300).contains(http.statusCode) else { throw TranslationError.http(http.statusCode) }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw TranslationError.invalidStream }
+        if object["error"] != nil { throw TranslationError.rejected }
+        guard let choice = (object["choices"] as? [[String: Any]])?.first,
+              let reply = (choice["message"] as? [String: Any])?["content"] as? String else { throw TranslationError.emptyResponse }
+        if let reason = choice["finish_reason"] as? String, reason != "stop" { throw TranslationError.truncated }
+        return try WordEntry.parse(reply, hasContext: context != nil)
+    }
+
+    private static func request(_ body: [String: Any], configuration: Configuration, key: String,
+                                stream: Bool, timeout: TimeInterval) throws -> URLRequest {
+        var request = URLRequest(url: try configuration.completionsURL())
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private static func session() -> URLSession {
+        let options = URLSessionConfiguration.ephemeral
+        options.httpShouldSetCookies = false
+        options.urlCredentialStorage = nil
+        return URLSession(configuration: options, delegate: NoRedirect(), delegateQueue: nil)
     }
 }

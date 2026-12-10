@@ -46,6 +46,13 @@ public struct Configuration: Codable, Equatable, Sendable {
     public var showSelectionIcon = true
     public var checkForUpdates = true
     public var saveHistory = true
+    /// Hover lookup is off until the person turns it on; a dwell this long over a word shows its entry.
+    public var hoverLookup = false
+    public var hoverDelay = 0.7
+    /// When the word under the cursor cannot be read as text, read it from a screenshot of that window.
+    public var hoverScreen = false
+    /// The model that judges screenshots; empty uses the translation model.
+    public var hoverModel = ""
     public var position = PanelPosition.selection
     public var selectionShortcut = Shortcut.defaultSelection
     public var inputShortcut = Shortcut.defaultInput
@@ -55,7 +62,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case endpoint, model, serviceName, target, chineseTarget, showSelectionIcon, position
         case selectionShortcut, inputShortcut, prompt, renderMarkdown, clipboardFallback, copySelectionFallback
-        case checkForUpdates, saveHistory
+        case checkForUpdates, saveHistory, hoverLookup, hoverDelay, hoverScreen, hoverModel
     }
     /// Settings saved by an earlier version lack newer keys; those take their defaults instead of discarding the rest.
     public init(from decoder: Decoder) throws {
@@ -72,6 +79,10 @@ public struct Configuration: Codable, Equatable, Sendable {
         renderMarkdown = try c.decodeIfPresent(Bool.self, forKey: .renderMarkdown) ?? base.renderMarkdown
         checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? base.checkForUpdates
         saveHistory = try c.decodeIfPresent(Bool.self, forKey: .saveHistory) ?? base.saveHistory
+        hoverLookup = try c.decodeIfPresent(Bool.self, forKey: .hoverLookup) ?? base.hoverLookup
+        hoverDelay = try c.decodeIfPresent(Double.self, forKey: .hoverDelay) ?? base.hoverDelay
+        hoverScreen = try c.decodeIfPresent(Bool.self, forKey: .hoverScreen) ?? base.hoverScreen
+        hoverModel = try c.decodeIfPresent(String.self, forKey: .hoverModel) ?? base.hoverModel
         position = try c.decodeIfPresent(PanelPosition.self, forKey: .position) ?? base.position
         selectionShortcut = try c.decodeIfPresent(Shortcut.self, forKey: .selectionShortcut) ?? base.selectionShortcut
         inputShortcut = try c.decodeIfPresent(Shortcut.self, forKey: .inputShortcut) ?? base.inputShortcut

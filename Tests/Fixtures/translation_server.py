@@ -24,6 +24,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(args.log, 'a') as log:
                     log.write(json.dumps({'auth_matched': False, 'header_length': len(self.headers.get('Authorization', ''))}) + '\n')
             return self.fail(401)
+        if body.get('stream') is False:
+            return self.lookup(body)
         if body.get('model') != 'test-model' or body.get('stream') is not True:
             return self.fail(400)
         messages = body.get('messages', [])
@@ -67,6 +69,31 @@ class Handler(BaseHTTPRequestHandler):
                 self.done()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def lookup(self, body):
+        content = body['messages'][-1]['content']
+        parts = content if isinstance(content, list) else [{'type': 'text', 'text': content}]
+        user = json.loads(next(p['text'] for p in parts if p['type'] == 'text'))
+        image = next((p['image_url']['url'] for p in parts if p['type'] == 'image_url'), '')
+        if image and not image.startswith('data:image/jpeg;base64,'):
+            return self.fail(422)
+        if args.log:
+            with open(args.log, 'a') as log:
+                log.write(json.dumps({'path': self.path, 'model': body['model'], 'lookup': user, 'image': bool(image)}, ensure_ascii=False) + '\n')
+        if '/decline/' in self.path:
+            reply = '{"show": false}'
+        else:
+            # The lemma echoes the model so a test can see which model answered.
+            entry = {'word': user.get('word') or user.get('candidateWord'), 'lemma': body['model'], 'phonetic': '/bæŋk/',
+                     'senses': [{'pos': 'n.', 'meanings': ['银行', '河岸']}, {'pos': 'v.', 'meanings': ['把钱存入银行']}],
+                     'inContext': {'pos': 'n.', 'meaning': '河岸'}}
+            reply = '```json\n' + json.dumps(entry, ensure_ascii=False) + '\n```'
+        data = json.dumps({'choices': [{'message': {'content': reply}, 'finish_reason': 'stop'}]}, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def done(self):
         self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
