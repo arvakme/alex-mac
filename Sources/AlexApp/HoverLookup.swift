@@ -12,7 +12,16 @@ import AlexCore
     private var work: Task<Void, Never>?
     private var panel: HoverPanel?
     private var card: HoverCard?
-    private var cache: [String: WordEntry] = [:]
+    private struct LookupKey: Hashable {
+        let word: String
+        let context: String?
+        let source: HoverHit.Source
+        let target: Language
+        let endpoint: String
+        let model: String
+        let hoverModel: String
+    }
+    private var cache: [LookupKey: (entry: WordEntry, lastUsed: ContinuousClock.Instant)] = [:]
     private var rest = CGPoint(x: -1, y: -1)
 
     init(model: AppModel) { self.model = model }
@@ -34,7 +43,10 @@ import AlexCore
     }
 
     private func handle(_ event: NSEvent) {
-        guard model.configuration.hoverLookup else { if panel != nil { dismiss() }; return }
+        guard model.configuration.hoverLookup else {
+            if dwell != nil || work != nil || card != nil { dismiss() }
+            return
+        }
         let point = NSEvent.mouseLocation
         guard event.type == .mouseMoved else {
             // Clicking the card's own buttons keeps it; any other click, scroll or key press is the person moving on.
@@ -53,7 +65,7 @@ import AlexCore
         let delay = model.configuration.hoverDelay
         dwell = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.model.configuration.hoverLookup == true else { return }
             self?.lookUp(at: point)
         }
     }
@@ -76,36 +88,48 @@ import AlexCore
             let hit: HoverHit
             // result: 0 word read as text, 1 nothing to look up, 2 unreadable and screenshots off,
             // 3 unreadable and no word recognised in the screenshot, 4 word recognised in the screenshot.
-            switch await HoverText.shared.read(at: point, top: top, target: target) {
+            let result = await HoverText.shared.read(at: point, top: top, target: target)
+            guard !Task.isCancelled, self?.model.configuration == config else { return }
+            switch result {
             case .word(let found): hit = found; read(0)
             case .skip: read(1); return
             case .unreadable:
                 guard config.hoverScreen else { read(2); return }
-                guard let candidate = await ScreenText.shared.read(at: point, top: top, target: target) else { read(3); return }
+                let candidate = await ScreenText.shared.read(at: point, top: top, target: target)
+                guard !Task.isCancelled, self?.model.configuration == config else { return }
+                guard let candidate else { read(3); return }
                 read(4)
                 hit = candidate.hit; screenshot = candidate.image
             }
-            guard let self, !Task.isCancelled else { return }
-            let key = [hit.word.lowercased(), hit.context ?? "", target.rawValue].joined(separator: "\u{1}")
-            if let entry = self.cache[key] { self.show(hit, .entry(entry)); return }
+            guard let self else { return }
+            let key = LookupKey(word: hit.word, context: hit.context, source: hit.source, target: target,
+                                endpoint: config.endpoint, model: config.wireModel, hoverModel: config.hoverModel)
+            if let cached = self.cache[key] {
+                self.cache[key]?.lastUsed = .now
+                self.show(hit, .entry(cached.entry))
+                return
+            }
             // The card opens as soon as a word is found; a screenshot the model declines closes it again.
             self.show(hit, .loading)
             let source = hit.source == .screen ? 1 : 0
             DiagnosticLog.shared.record(.hoverStart, ["source": source, "characters": hit.word.utf16.count, "context": hit.context?.utf16.count ?? 0])
             let start = Date()
             do {
-                let key = try self.model.apiKey()
+                let apiKey = try self.model.apiKey()
                 let entry = try await TranslationClient().lookup(word: hit.word, context: hit.context, screenshot: screenshot,
-                                                                 target: target, configuration: config, key: key)
+                                                                 target: target, configuration: config, key: apiKey)
                 guard !Task.isCancelled else { return }
+                guard self.model.configuration == config else { self.dismiss(); return }
                 let milliseconds = Int(Date().timeIntervalSince(start) * 1000)
                 guard let entry else {
                     DiagnosticLog.shared.record(.hoverDeclined, ["source": source, "milliseconds": milliseconds])
                     self.dismiss(); return
                 }
                 DiagnosticLog.shared.record(.hoverComplete, ["source": source, "senses": entry.senses.count, "milliseconds": milliseconds])
-                if self.cache.count > 300 { self.cache.removeAll() }
-                self.cache[key] = entry
+                if self.cache.count >= 300, let oldest = self.cache.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
+                    self.cache.removeValue(forKey: oldest.key)
+                }
+                self.cache[key] = (entry, .now)
                 self.show(hit, .entry(entry))
             } catch {
                 guard !Task.isCancelled else { return }
@@ -119,7 +143,10 @@ import AlexCore
         if let card, card.hit == hit, let panel {
             card.phase = phase
             // Let SwiftUI lay out the new content before measuring it.
-            DispatchQueue.main.async { panel.place(below: hit.rect) }
+            DispatchQueue.main.async { [weak self] in
+                guard self?.card === card else { return }
+                panel.place(below: hit.rect)
+            }
             return
         }
         let card = HoverCard(hit: hit, phase: phase)
@@ -138,7 +165,8 @@ import AlexCore
     }
 
     private func dismiss() {
-        dwell?.cancel(); work?.cancel()
+        dwell?.cancel(); dwell = nil
+        work?.cancel(); work = nil
         panel?.orderOut(nil)
         card = nil
     }

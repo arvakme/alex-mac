@@ -26,11 +26,11 @@ actor ScreenText {
     static let shared = ScreenText()
 
     func read(at point: CGPoint, top: CGFloat, target: Language) async -> ScreenCandidate? {
-        guard CGPreflightScreenCaptureAccess() else { return nil }
+        guard !Task.isCancelled, CGPreflightScreenCaptureAccess() else { return nil }
         let ax = CGPoint(x: point.x, y: top - point.y)
         guard let (id, frame) = windowUnder(ax),
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
-              let window = content.windows.first(where: { $0.windowID == id }) else { return nil }
+              !Task.isCancelled, let window = content.windows.first(where: { $0.windowID == id }) else { return nil }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)
         let config = SCStreamConfiguration()
@@ -41,7 +41,8 @@ actor ScreenText {
               !Task.isCancelled else { return nil }
         let cursor = CGPoint(x: (ax.x - frame.minX) * scale, y: (ax.y - frame.minY) * scale)
         guard let (word, line, box) = recognise(shot, around: cursor, scale: scale),
-              HoverWord.eligible(word, target: target), let image = marked(shot, cursor: cursor) else { return nil }
+              !Task.isCancelled, HoverWord.eligible(word, target: target),
+              let image = marked(shot, cursor: cursor) else { return nil }
         // Pixel box in the window, top-left origin → AppKit screen coordinates.
         let rect = CGRect(x: frame.minX + box.minX / scale, y: top - (frame.minY + box.maxY / scale),
                           width: box.width / scale, height: box.height / scale)

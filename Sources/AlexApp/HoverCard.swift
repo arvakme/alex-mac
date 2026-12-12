@@ -10,14 +10,14 @@ import AlexCore
     var entry: WordEntry? { if case .entry(let entry) = phase { entry } else { nil } }
 }
 
-/// The dictionary card under a hovered word: parts of speech first, the sense in this sentence highlighted.
+/// Lead with the meaning in the text under the cursor, then list the general senses.
 struct HoverCardView: View {
     let card: HoverCard
     let speak: (String) -> Void
     let expand: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             switch card.phase {
             case .loading:
@@ -29,32 +29,45 @@ struct HoverCardView: View {
                 Text(message).font(.system(size: 12)).foregroundStyle(TranslationPanelStyle.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             case .entry(let entry):
-                if let sense = entry.inContext { contextRow(sense) }
+                if card.hit.context != nil, let sense = entry.inContext { contextRow(sense) }
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(entry.senses.enumerated()), id: \.offset) { _, sense in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            PartOfSpeech(text: sense.pos, emphasised: false)
-                            Text(sense.meanings.joined(separator: "；")).font(.system(size: 13))
+                            Text(sense.pos.isEmpty ? "—" : sense.pos).italic()
+                                .foregroundStyle(TranslationPanelStyle.secondaryText)
+                                .frame(minWidth: 24, alignment: .leading)
+                            Text(sense.meanings.joined(separator: "；"))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                .padding(.horizontal, 8)
+                .font(.system(size: 14))
+                .padding(.horizontal, 3)
             }
-            if card.hit.source == .screen {
-                Text("从屏幕截图识别").padding(.horizontal, 8).font(.system(size: 10.5)).foregroundStyle(TranslationPanelStyle.secondaryText.opacity(0.8))
+            if let provenance {
+                Text(provenance).font(.system(size: 12)).foregroundStyle(TranslationPanelStyle.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(EdgeInsets(top: 11, leading: 13, bottom: 12, trailing: 11))
+        .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(width: 300, alignment: .leading)
-        .modifier(Surface(radius: 14))
+        .modifier(Surface(radius: 16))
         .textSelection(.enabled)
+    }
+
+    private var provenance: String? {
+        let screen = card.hit.source == .screen
+        if card.entry != nil, card.hit.context == nil {
+            return screen ? "从屏幕截图识别 · 未取得上下文 · 通用词义" : "未取得上下文 · 通用词义"
+        }
+        return screen ? "从屏幕截图识别" : nil
     }
 
     private var header: some View {
         let entry = card.entry
         return HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(entry?.word ?? card.hit.word).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            Text(entry?.word ?? card.hit.word).font(.system(size: 19, weight: .semibold)).lineLimit(1)
+                .layoutPriority(1)
             if let phonetic = entry?.phonetic {
                 Text(phonetic).font(.system(size: 12)).foregroundStyle(TranslationPanelStyle.secondaryText).lineLimit(1)
             }
@@ -68,14 +81,14 @@ struct HoverCardView: View {
     }
 
     private func contextRow(_ sense: WordEntry.ContextSense) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            PartOfSpeech(text: sense.pos, emphasised: true)
-            Text(sense.meaning).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Text("在这句里").font(.system(size: 10.5)).foregroundStyle(OnboardingStyle.blue)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(sense.pos.isEmpty ? "本句中" : "本句中 · \(sense.pos)")
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(OnboardingStyle.blue)
+            Text(sense.meaning).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(OnboardingStyle.blue.opacity(0.09), in: .rect(cornerRadius: 8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(OnboardingStyle.blue.opacity(0.12), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .combine)
     }
 
@@ -84,16 +97,6 @@ struct HoverCardView: View {
             Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 22, height: 22).contentShape(.rect)
         }
         .buttonStyle(.plain).foregroundStyle(TranslationPanelStyle.secondaryText).help(label).accessibilityLabel(label)
-    }
-}
-
-private struct PartOfSpeech: View {
-    let text: String
-    let emphasised: Bool
-    var body: some View {
-        Text(text.isEmpty ? "—" : text).font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(emphasised ? OnboardingStyle.blue : TranslationPanelStyle.secondaryText)
-            .frame(minWidth: 30, alignment: .leading)
     }
 }
 
@@ -119,7 +122,7 @@ final class HoverPanel: NSPanel {
         let visible = screen?.visibleFrame ?? word.insetBy(dx: -400, dy: -400)
         var y = word.minY - 6 - size.height
         if y < visible.minY + 4 { y = min(word.maxY + 6, visible.maxY - size.height - 4) }
-        let x = min(max(word.minX - 13, visible.minX + 4), visible.maxX - size.width - 4)
+        let x = min(max(word.minX - 16, visible.minX + 4), visible.maxX - size.width - 4)
         setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 }
