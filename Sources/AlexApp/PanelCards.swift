@@ -36,9 +36,12 @@ extension TranslationView {
     func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 0, content: content)
     }
-    func cardBar<Actions: View>(_ title: String, _ count: Int, @ViewBuilder actions: () -> Actions) -> some View {
+    func cardBar<Actions: View>(_ title: String, _ count: Int?, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(spacing: 2) {
-            Text("\(Text(title).fontWeight(.semibold)) · \(count) 字符").font(.caption).foregroundStyle(TranslationPanelStyle.secondaryText)
+            if let count {
+                Text("\(count) 字符").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel("\(title)，\(count) 字符")
+            }
             Spacer()
             actions()
         }.frame(height: 24).padding(.horizontal, 10).padding(.bottom, 6)

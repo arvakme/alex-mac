@@ -51,7 +51,7 @@ struct TranslationView: View {
             if model.showingHistory { HistoryView(model: model, close: close) } else { translation }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= TranslationPanelStyle.splitWidth } action: { wide = $0 }
-        .padding(14)
+        .padding(12)
         // Fixed limits instead of the content's own size, so the content takes the window's size and the
         // window reads its resize limits from here.
         .frame(minWidth: TranslationPanelStyle.minSize.width, maxWidth: TranslationPanelStyle.maxSize.width,
@@ -72,7 +72,7 @@ struct TranslationView: View {
         .onChange(of: idealHeight, initial: true) { if let idealHeight { fit(idealHeight) } }
     }
     private var translation: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             header
             cards
             if case .failed(let message) = model.phase { errorCard(message) }
@@ -87,13 +87,15 @@ struct TranslationView: View {
         }
     }
     private var hasOutput: Bool { !model.output.isEmpty }
+    // Mount the output before the first chunk. Keep room for two 16 pt lines and the text insets.
+    private var showsTranslation: Bool { model.isStreaming || hasOutput }
     private var sourceNeed: CGFloat { max(sourceText, Self.minText) + Self.cardBar }
-    private var outputNeed: CGFloat { max(outputText, Self.minText) + Self.cardBar }
+    private var outputNeed: CGFloat { max(hasOutput ? outputText : 0, 66) + Self.cardBar }
     private var idealHeight: CGFloat? {
         // History and the side-by-side layout take all the height the reader allows.
         if model.showingHistory || wide { return TranslationPanelStyle.maxSize.height }
         guard let chrome = layout.chrome else { return nil }
-        let cards = sourceNeed + (hasOutput ? Self.cardSpacing + outputNeed : 0)
+        let cards = sourceNeed + (showsTranslation ? Self.cardSpacing + outputNeed : 0)
         return (chrome + cards).rounded(.up)
     }
     /// Shares the card area in proportion to what each text needs, so neither card is cut while the other has room.
@@ -109,15 +111,15 @@ struct TranslationView: View {
         return (top, max(area - top, minCard))
     }
     private var cards: some View {
-        let area = layout.area - (hasOutput ? Self.cardSpacing : 0)
-        let heights = Self.split(area, source: sourceNeed, output: hasOutput ? outputNeed : nil, ratio: splitRatio)
+        let area = layout.area - (showsTranslation ? Self.cardSpacing : 0)
+        let heights = Self.split(area, source: sourceNeed, output: showsTranslation ? outputNeed : nil, ratio: splitRatio)
         return Group {
             if wide {
                 HStack(spacing: 0) { sourceCard; Rectangle().fill(.separator).frame(width: 1).padding(.vertical, 12); outputCard }
             } else {
                 VStack(spacing: 0) {
                     sourceCard.frame(height: heights.source)
-                    if hasOutput {
+                    if showsTranslation {
                         PanelDivider(ratio: Binding(get: { heights.source / max(area, 1) }, set: { splitRatio = $0 }), area: area)
                             .frame(height: Self.cardSpacing)
                         outputCard.frame(height: heights.output)
@@ -148,11 +150,12 @@ struct TranslationView: View {
     private var outputCard: some View {
         card {
             ZStack(alignment: .topLeading) {
-                if !hasOutput { placeholder("↩ 翻译后，译文显示在这里") }
+                if !showsTranslation { placeholder("↩ 翻译后，译文显示在这里") }
                 PanelTextView(text: .constant(model.output), contentHeight: $outputText, label: "译文", editable: false,
-                              freshCount: model.isStreaming && !reduceMotion ? 4 : 0, markdown: model.configuration.renderMarkdown)
+                              fadeIn: model.isStreaming && !reduceMotion, markdown: model.configuration.renderMarkdown,
+                              isTranslation: true)
             }
-            cardBar("译文", model.output.count) {
+            cardBar("译文", model.isStreaming ? nil : model.output.count) {
                 icon("朗读译文", "speaker.wave.2", disabled: model.isStreaming || !hasOutput) { model.speak(model.output) }
                 icon(copied ? "已复制" : "复制译文", copied ? "checkmark" : "doc.on.doc", disabled: model.isStreaming || !hasOutput) {
                     model.copy(model.output); copied = true
@@ -205,7 +208,7 @@ struct TranslationView: View {
                 Text(status).font(.caption).foregroundStyle(TranslationPanelStyle.secondaryText)
                 if model.fromClipboard {
                     Text("没读到选中文字 · 原文来自剪贴板").font(.caption2).foregroundStyle(TranslationPanelStyle.secondaryText)
-                } else if !model.output.isEmpty, model.isTerm, model.context == nil {
+                } else if showsTranslation, model.isTerm, model.context == nil {
                     Text("未取得上下文 · 通用词义").font(.caption2).foregroundStyle(TranslationPanelStyle.secondaryText)
                 }
             }

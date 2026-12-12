@@ -8,17 +8,29 @@ struct PanelTextView: NSViewRepresentable {
     @Binding var contentHeight: CGFloat
     var label: String
     var editable = true
-    /// Trailing characters still arriving from the stream; drawn faint until the next update.
-    var freshCount = 0
+    /// Animate newly appended text only while streaming with motion enabled.
+    var fadeIn = false
     /// Renders Markdown; the bound text stays the raw source that copying uses.
     var markdown = false
+    var isTranslation = false
     var onSubmit: () -> Void = {}
 
-    @MainActor static let font = NSFont.systemFont(ofSize: 14)
+    @MainActor static let font = NSFont.systemFont(ofSize: 16)
     @MainActor static let attributes: [NSAttributedString.Key: Any] = {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
         return [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    }()
+    @MainActor static let sourceAttributes: [NSAttributedString.Key: Any] = {
+        var style = attributes
+        style[.font] = NSFont.systemFont(ofSize: 14)
+        // Calling withAlphaComponent directly would freeze the first appearance.
+        style[.foregroundColor] = NSColor(name: nil) { appearance in
+            var ink = NSColor.labelColor
+            appearance.performAsCurrentDrawingAppearance { ink = ink.withAlphaComponent(0.74) }
+            return ink
+        }
+        return style
     }()
     static let inset = NSSize(width: 8, height: 8)
 
@@ -33,8 +45,11 @@ struct PanelTextView: NSViewRepresentable {
         view.drawsBackground = false
         view.focusRingType = .none
         view.insertionPointColor = .controlAccentColor
-        view.font = Self.font
-        view.typingAttributes = Self.attributes
+        view.isTranslation = isTranslation
+        let style = isTranslation ? Self.attributes : Self.sourceAttributes
+        view.font = style[.font] as? NSFont
+        view.textColor = style[.foregroundColor] as? NSColor
+        view.typingAttributes = style
         view.textContainerInset = Self.inset
         view.minSize = .zero
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -62,7 +77,7 @@ struct PanelTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let view = frame.scroll.documentView as? PanelNSTextView else { return }
         view.submit = editable ? onSubmit : nil
-        if view.source != text || view.freshCount != freshCount || view.markdown != markdown { view.show(text, fresh: freshCount, markdown: markdown) }
+        view.show(text, fadeIn: fadeIn, markdown: markdown)
     }
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PanelTextView
@@ -137,25 +152,83 @@ class CaretTextView: NSTextView {
 final class PanelNSTextView: CaretTextView {
     var submit: (() -> Void)?
     var onHeight: ((CGFloat) -> Void)?
-    private(set) var freshCount = 0
+    var isTranslation = false
     private(set) var markdown = false
     /// The raw text last shown; differs from `string` when Markdown is rendered.
     private(set) var source = ""
     private var reported: CGFloat = -1
 
-    func show(_ text: String, fresh: Int, markdown: Bool) {
-        self.markdown = markdown
-        freshCount = fresh
-        source = text
-        let value = markdown ? MarkdownStyle.render(text) : NSMutableAttributedString(string: text, attributes: PanelTextView.attributes)
-        if fresh > 0, value.length > 0 {
-            let count = min(fresh, value.length)
-            value.addAttribute(.foregroundColor, value: NSColor.labelColor.withAlphaComponent(0.35),
-                               range: NSRange(location: value.length - count, length: count))
+    private var fading: [(range: NSRange, start: CFTimeInterval)] = []
+    private var animation: Task<Void, Never>?
+
+    func show(_ text: String, fadeIn: Bool, markdown: Bool) {
+        if !fadeIn { finishFade() }
+        guard self.markdown != markdown || source != text, let storage = textStorage else { return }
+        // Compare exact bytes so even a chunk that completes a grapheme can be appended.
+        let appending = isTranslation && !self.markdown && !markdown && text.utf8.starts(with: source.utf8)
+        if appending {
+            let start = storage.length
+            let delta = String(decoding: text.utf8.dropFirst(source.utf8.count), as: UTF8.self)
+            let selection = selectedRanges
+            storage.append(NSAttributedString(string: delta, attributes: PanelTextView.attributes))
+            if selection != selectedRanges { selectedRanges = selection }
+            if fadeIn {
+                let range = (storage.string as NSString).rangeOfComposedCharacterSequences(
+                    for: NSRange(location: start, length: storage.length - start))
+                if range.location < start { finishFade() }
+                beginFade(range)
+            }
+        } else {
+            // Markdown can change an earlier block when a delimiter closes.
+            finishFade()
+            let style = isTranslation ? PanelTextView.attributes : PanelTextView.sourceAttributes
+            storage.setAttributedString(markdown ? MarkdownStyle.render(text) : NSAttributedString(string: text, attributes: style))
         }
-        textStorage?.setAttributedString(value)
+        self.markdown = markdown
+        source = text
         reportHeight()
     }
+
+    // Temporary color affects drawing only. A single clock covers overlapping chunks.
+    private func beginFade(_ range: NSRange) {
+        let now = CACurrentMediaTime()
+        fading.append((range, now))
+        tint(range, progress: 0)
+        guard animation == nil else { return }
+        animation = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                for part in self.fading {
+                    self.tint(part.range, progress: (now - part.start) / 0.12)
+                }
+                self.fading.removeAll { now - $0.start >= 0.12 }
+                if self.fading.isEmpty { self.animation = nil; return }
+            }
+        }
+    }
+
+    private func tint(_ range: NSRange, progress: Double) {
+        if progress >= 1 {
+            layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: range)
+        } else {
+            var color = NSColor.labelColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let ink = NSColor.labelColor
+                color = ink.withAlphaComponent(ink.alphaComponent * (0.4 + 0.6 * progress))
+            }
+            layoutManager?.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
+        }
+    }
+
+    private func finishFade() {
+        animation?.cancel()
+        animation = nil
+        for part in fading { tint(part.range, progress: 1) }
+        fading.removeAll()
+    }
+
     override func keyDown(with event: NSEvent) {
         if let submit, event.keyCode == 36, !event.modifierFlags.contains(.shift), !hasMarkedText() {
             submit()

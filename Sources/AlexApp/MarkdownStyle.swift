@@ -4,7 +4,7 @@ import AppKit
 /// Turns Markdown blocks into the panel's text style. Only the translation is rendered; copying still uses raw text.
 @MainActor enum MarkdownStyle {
     private static let listIndent: CGFloat = 18
-    private static let codeFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    private static let codeFont = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
 
     static func render(_ text: String) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
@@ -24,7 +24,7 @@ import AppKit
         switch block.kind {
         case .paragraph: break
         case .heading(let level):
-            font = .systemFont(ofSize: level == 1 ? 17 : level == 2 ? 15.5 : 14, weight: .semibold)
+            font = .systemFont(ofSize: level == 1 ? 19 : level == 2 ? 17.5 : 16, weight: .semibold)
         case .listItem(let marker, let depth):
             let indent = listIndent * CGFloat(depth + 1)
             prefix = marker + "\t"
