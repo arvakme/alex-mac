@@ -42,6 +42,9 @@ import Observation
         .appending(path: Bundle.main.bundleIdentifier ?? "com.kazelis.alex").appending(path: "history.json"))
     private var requestID = UUID()
     private var task: Task<Void, Never>?
+    @ObservationIgnored private var pending = ""
+    @ObservationIgnored private var nextUpdate = ContinuousClock.now
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
     private var connectionTask: Task<Void, Never>?
     /// Keyed by bundle id, so a release copy on a development Mac never reads, or prompts for, the development key.
     private let credentials = CredentialStore(service: (Bundle.main.bundleIdentifier ?? "com.kazelis.alex") + ".translation")
@@ -97,11 +100,14 @@ import Observation
         restored = nil; showingHistory = false
     }
     func invalidate() {
-        if isStreaming { DiagnosticLog.shared.record(.requestCancelled, ["received": output.utf16.count]) }
+        updateTask?.cancel(); updateTask = nil
+        if isStreaming { DiagnosticLog.shared.record(.requestCancelled, ["received": output.utf16.count + pending.utf16.count]) }
+        pending = ""
         task?.cancel(); task = nil; requestID = UUID()
         output = ""; phase = .idle; restored = nil
     }
     func stop() {
+        flushOutput()
         task?.cancel(); task = nil; requestID = UUID()
         if isStreaming {
             DiagnosticLog.shared.record(.requestCancelled, ["received": output.utf16.count])
@@ -111,6 +117,7 @@ import Observation
     }
     func translate() {
         invalidate()
+        let start = ContinuousClock.now
         // Translating into the language the text is already in is never wanted unless the person picked it.
         if !explicitTarget, let detected = detectedSource, detected == target {
             target = detected == .chinese ? configuration.chineseTarget : .chinese
@@ -126,15 +133,15 @@ import Observation
         let sourceLanguage = detectedSource ?? source
         phase = .streaming
         DiagnosticLog.shared.record(.requestStart, ["characters": text.utf16.count, "context": context?.utf16.count ?? 0])
-        let start = Date()
         task = Task { [weak self] in
             do {
                 try await TranslationClient().translate(text: text, context: context, source: source,
                     target: target, configuration: config, key: key) { [weak self] chunk in
-                        await self?.append(chunk, id: id)
+                        await self?.append(chunk, id: id, start: start)
                     }
                 guard let self, id == self.requestID else { return }
-                self.elapsed = Date().timeIntervalSince(start)
+                self.flushOutput()
+                self.elapsed = (.now - start) / .seconds(1)
                 self.output = self.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.phase = .complete
                 if config.saveHistory {
@@ -145,19 +152,38 @@ import Observation
                 DiagnosticLog.shared.record(.requestComplete, ["characters": self.output.utf16.count, "milliseconds": Int(self.elapsed * 1000)])
             } catch {
                 guard let self, id == self.requestID else { return }
+                self.flushOutput()
                 let code = (error as NSError).code
                 DiagnosticLog.shared.record(Task.isCancelled ? .requestCancelled : (code == NSURLErrorTimedOut ? .requestTimeout : .requestFailed), ["code": code])
                 self.phase = Task.isCancelled ? .stopped : .failed(error.localizedDescription)
             }
         }
     }
-    private func append(_ chunk: String, id: UUID) {
+    private func append(_ chunk: String, id: UUID, start: ContinuousClock.Instant) {
         guard id == requestID else { return }
         // Leading blank lines would push the translation down; they are dropped until the first visible character.
         let chunk = output.isEmpty ? String(chunk.drop { $0.isWhitespace }) : chunk
         guard !chunk.isEmpty else { return }
-        if output.isEmpty { DiagnosticLog.shared.record(.requestFirstText) }
-        output += chunk
+        pending += chunk
+        if output.isEmpty {
+            DiagnosticLog.shared.record(.requestFirstText, ["milliseconds": Int((.now - start) / .milliseconds(1))])
+        }
+        // Show the first text immediately. Batch only bursts, with one outstanding wakeup.
+        if output.isEmpty || .now >= nextUpdate { flushOutput() }
+        else if updateTask == nil {
+            updateTask = Task { [weak self, nextUpdate] in
+                try? await Task.sleep(until: nextUpdate, clock: .continuous)
+                guard !Task.isCancelled, self?.requestID == id else { return }
+                self?.flushOutput()
+            }
+        }
+    }
+    private func flushOutput() {
+        updateTask?.cancel(); updateTask = nil
+        guard !pending.isEmpty else { return }
+        output += pending
+        pending = ""
+        nextUpdate = .now + .milliseconds(16)
     }
     func changeSource(_ value: Language) { source = value; if !input.isEmpty { translate() } }
     func changeTarget(_ value: Language) { target = value; explicitTarget = true; if !input.isEmpty { translate() } }

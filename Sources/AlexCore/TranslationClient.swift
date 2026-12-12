@@ -22,9 +22,9 @@ public struct TranslationClient: Sendable {
             "messages": [["role": "system", "content": system],
                          ["role": "user", "content": PromptTemplate.user(text: text, context: context)]]]
         let request = try Self.request(body, configuration: configuration, key: key, stream: true, timeout: 45)
-        let session = Self.session()
-        defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        // A finish event or decoder error can precede EOF. Close only this stream.
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw TranslationError.invalidStream }
         guard (200..<300).contains(http.statusCode) else { throw TranslationError.http(http.statusCode) }
         var decoder = StreamDecoder()
@@ -60,9 +60,7 @@ public struct TranslationClient: Sendable {
             ["role": "system", "content": LookupPrompt.system(target: target, screenshot: screenshot != nil)],
             ["role": "user", "content": content]]]
         let request = try Self.request(body, configuration: configuration, key: key, stream: false, timeout: 30)
-        let session = Self.session()
-        defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await Self.session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw TranslationError.invalidStream }
         guard (200..<300).contains(http.statusCode) else { throw TranslationError.http(http.statusCode) }
@@ -86,10 +84,13 @@ public struct TranslationClient: Sendable {
         return request
     }
 
-    private static func session() -> URLSession {
+    // Share the transport pool only. Credentials and payloads belong to each request.
+    private static let session: URLSession = {
         let options = URLSessionConfiguration.ephemeral
         options.httpShouldSetCookies = false
+        options.httpCookieStorage = nil
         options.urlCredentialStorage = nil
+        options.urlCache = nil
         return URLSession(configuration: options, delegate: NoRedirect(), delegateQueue: nil)
-    }
+    }()
 }
