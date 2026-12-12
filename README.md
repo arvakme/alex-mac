@@ -8,7 +8,7 @@ A native macOS selection translator that uses your own OpenAI-compatible service
 
 - 纯 Swift（SwiftUI + AppKit），没有第三方依赖，常驻菜单栏，不占 Dock。
 - 读不到选中文字的应用（例如微信）会临时发送一次 ⌘C 取词，读完把剪贴板原样恢复；仍读不到时翻译剪贴板里的文字。
-- 流式显示译文；单词按词典格式解释，只有真实读到所在句子时才讲语境。
+- 翻译开始时就为译文留出位置，文字逐段显示。悬停查词时，优先显示单词在当前句子里的含义，没读到上下文时只显示通用词义。
 - 面板拉宽后原文和译文左右并排，窄时上下排列、分隔条可拖动；面板位置、大小和比例都会记住。
 - ⌘Y 打开最近 7 天的翻译历史，可搜索、预览、复制，或在面板里重新打开；只存在本机，可在设置里关掉。
 - 出问题时可一键导出诊断报告，报告里不含原文、译文和密钥。
@@ -22,7 +22,7 @@ A native macOS selection translator that uses your own OpenAI-compatible service
 
 ## 安装
 
-1. 从 [Releases](../../releases/latest) 下载 `Alex-<版本>.dmg`，需要的话用同页给出的 SHA-256 核对：`shasum -a 256 Alex-0.1.5.dmg`
+1. 从 [Releases](../../releases/latest) 下载 `Alex-<版本>.dmg`，需要的话用同页给出的 SHA-256 核对：`shasum -a 256 Alex-0.1.6.dmg`
 2. 双击打开 DMG，把 Alex 拖到旁边的 Applications 文件夹。
 3. 打开 Alex。从 0.1.2 起，Alex 用 Developer ID 签名并经过 Apple 公证，双击就能打开。从安装盘里直接打开时，Alex 会先问要不要移到“应用程序”文件夹。
 
